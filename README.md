@@ -1,50 +1,56 @@
 # FileFlow
 
-A Python file organisation utility. Version 0.1 previews categorisation of files by extension without moving or modifying anything.
+A dependency-free Python CLI for organising files by extension, with preview-first operation, collision protection, custom rules and reversible sessions.
 
-## Usage
+## Requirements
 
-Requires Python 3.10+; no external dependencies.
+Python 3.11+ and a hard-link-capable filesystem (e.g. NTFS). Designed for Windows; the standard-library implementation also supports compatible POSIX filesystems.
+
+## Quick start
 
 ```powershell
-py fileflow.py "C:\path\to\folder" --dry-run
-py -m unittest -v
+git clone https://github.com/samir-abbas/fileflow.git
+cd fileflow
+py fileflow.py --help
+py fileflow.py "C:\path\to\folder"
+py fileflow.py "C:\path\to\folder" --apply
 ```
 
-Only immediate files are inspected; subdirectories, symbolic links and dotfiles are skipped. Windows hidden attributes are not checked. Unknown extensions go to Other. File movement, conflict handling, custom rules and undo are planned for future versions.
+Preview is the default. Test on disposable files first and keep backups. Only immediate files are inspected; directories, dotfiles, hidden Windows files and symbolic links/reparse points are skipped. Unknown extensions go to Other. Conflicting names receive numeric suffixes; existing files are not overwritten.
 
-## v0.2 — Apply changes
+## Custom rules
 
-Preview: `py fileflow.py test_files --dry-run`
-
-Move files: `py fileflow.py test_files --apply`
-
-Existing files are not overwritten; conflicting names receive numeric suffixes.
-Moves use hard links followed by removal of the original name, requiring a
-filesystem supporting hard links (such as NTFS). Unsupported moves fail safely.
-Use a disposable test folder until undo is implemented. No recursive scanning.
-
-## Custom rules and logging (v0.3)
-
-Custom rules override defaults for listed extensions; other defaults remain.
+```json
+{"Photos": [".jpg", ".png"], "University": [".pdf", ".docx"]}
+```
 
 ```powershell
-py fileflow.py test_files --rules rules.example.json --dry-run
+py fileflow.py test_files --rules rules.example.json
 py fileflow.py test_files --rules rules.example.json --apply
 ```
 
-Apply runs with files to move create a JSON Lines journal in the target's
-`.fileflow-logs` directory. Planned and completed movements are recorded.
-Logs contain absolute paths; keep them private. Dry runs create no logs.
-Undo is not implemented yet. An interrupted move may lack a completion record.
+Custom rules override the defaults for listed extensions only.
 
-## Undo (v0.4)
+## Undo
 
-Select a session log created by v0.4 or later. Preview first:
+Apply sessions create JSONL logs in the target folder's `.fileflow-logs` directory. Select the desired session (v0.4 or later):
 
 ```powershell
-py fileflow.py test_files --undo test_files/.fileflow-logs/SESSION.jsonl
-py fileflow.py test_files --undo test_files/.fileflow-logs/SESSION.jsonl --apply
+$log = Get-ChildItem test_files\.fileflow-logs\*.jsonl | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+py fileflow.py test_files --undo "$($log.FullName)"
+py fileflow.py test_files --undo "$($log.FullName)" --apply
 ```
 
-Undo skips occupied original paths, missing files, changed fingerprints and older logs without fingerprints. Empty category directories remain. Interrupted operations require manual inspection; do not run concurrent sessions or modify files during execution. SHA-256 verification reads the entire file. Requires Python 3.11+ and a hard-link-capable filesystem.
+Undo verifies SHA-256 fingerprints and metadata, skips missing or changed files and occupied original paths, and records successful reversals. Empty category folders remain. Logs contain private absolute paths; do not publish them.
+
+## Limitations
+
+Moves use hard links followed by removal of the original name. Unsupported filesystems fail safely. Hashing reads entire files and can be slow for large files. Interrupted operations or logging failures may require manual recovery. Do not run concurrent sessions, edit files during execution, or use untrusted logs. Older logs without fingerprints cannot be undone. Undo is not a substitute for backups.
+
+## Tests
+
+```powershell
+py -m unittest -v
+```
+
+Tests use temporary directories. Released under the MIT License.

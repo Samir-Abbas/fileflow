@@ -8,7 +8,7 @@ import os
 import stat
 from pathlib import Path
 
-VERSION = '0.4.0'
+VERSION = '1.0.0'
 CATEGORIES = {
     'Images': {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'},
     'Documents': {'.pdf', '.docx', '.txt', '.md', '.pptx'},
@@ -72,12 +72,16 @@ def is_link_or_reparse(path):
         & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400))
 
 
+def is_hidden(path):
+    return bool(getattr(path.lstat(), 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_HIDDEN', 2))
+
+
 def build_plan(folder, rules=None, exclude=()):
     if not folder.is_dir() or is_link_or_reparse(folder):
         raise NotADirectoryError(str(folder))
     return [(path, available_destination(folder / categorise(path, rules) / path.name))
             for path in sorted(folder.iterdir(), key=lambda p: p.name.casefold())
-            if path.resolve() not in exclude and not is_link_or_reparse(path) and path.is_file() and not path.name.startswith('.')]
+            if path.resolve() not in exclude and not is_link_or_reparse(path) and path.is_file() and not path.name.startswith('.') and not is_hidden(path)]
 
 
 def move_file(source, destination):
@@ -176,7 +180,7 @@ def undo_session(folder, log_path, apply=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Safely organise files by extension.')
+    parser = argparse.ArgumentParser(description='FileFlow — safely organise files by extension.', epilog='Preview is the default. Use --apply only after reviewing the plan.')
     parser.add_argument('folder', type=Path, help='Folder to inspect')
     parser.add_argument('--version', action='version', version=VERSION)
     mode = parser.add_mutually_exclusive_group()
@@ -186,6 +190,8 @@ def main():
     parser.add_argument('--rules', type=Path, help='Custom JSON rules')
     args = parser.parse_args()
     try:
+        if args.undo and args.rules:
+            parser.error('--rules cannot be combined with --undo')
         if args.undo:
             return undo_session(args.folder, args.undo, args.apply)
         rules = load_rules(args.rules) if args.rules else None

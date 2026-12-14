@@ -127,5 +127,24 @@ class UndoTests(unittest.TestCase):
                     self.assertFalse(source.exists())
 
 
+class CLITests(unittest.TestCase):
+    def test_version(self):
+        import subprocess, sys
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name('fileflow.py')), '--version'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), '1.0.0')
+
+    def test_default_preview(self):
+        import subprocess, sys
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'photo.jpg'
+            source.touch()
+            result = subprocess.run([sys.executable, str(Path(__file__).with_name('fileflow.py')), tmp], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertTrue(source.exists())
+            self.assertFalse((root / '.fileflow-logs').exists())
+
+
 if __name__ == '__main__':
     unittest.main()
