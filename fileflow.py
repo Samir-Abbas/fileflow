@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -7,7 +8,7 @@ import os
 import stat
 from pathlib import Path
 
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 CATEGORIES = {
     'Images': {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'},
     'Documents': {'.pdf', '.docx', '.txt', '.md', '.pptx'},
@@ -113,12 +114,65 @@ def open_log(folder):
     return path, path.open('x', encoding='utf-8')
 
 
-def record(log, event, source, destination):
+def record(log, event, source, destination, fingerprint=None):
     log.write(json.dumps({'event': event, 'source': str(source.absolute()),
                           'destination': str(destination.absolute()),
-                          'time': datetime.now(timezone.utc).isoformat()}) + '\n')
+                          'fingerprint': fingerprint, 'time': datetime.now(timezone.utc).isoformat()}) + '\n')
     log.flush()
     os.fsync(log.fileno())
+
+
+def fingerprint(path):
+    info = path.stat()
+    with path.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    after = path.stat()
+    if (info.st_size, info.st_mtime_ns, info.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+        raise OSError('File changed during inspection')
+    return [info.st_size, info.st_mtime_ns, info.st_ino, digest]
+
+
+def undo_session(folder, log_path, apply=False):
+    root = folder.absolute()
+    if not root.is_dir() or is_link_or_reparse(root):
+        raise ValueError('Unsafe root directory')
+    logs = root / '.fileflow-logs'
+    log_path = log_path.absolute()
+    if log_path.parent != logs or log_path.suffix != '.jsonl' or is_link_or_reparse(logs) or is_link_or_reparse(log_path) or not log_path.is_file():
+        raise ValueError('Select a regular session log inside .fileflow-logs')
+    entries = [json.loads(line) for line in log_path.read_text(encoding='utf-8').splitlines()]
+    undone = {(e['source'], e['destination']) for e in entries if e['event'] == 'undone'}
+    restored = skipped = 0
+    for e in reversed(entries):
+        if e['event'] != 'moved' or (e['source'], e['destination']) in undone:
+            continue
+        source, destination = Path(e['source']), Path(e['destination'])
+        try:
+            if source.parent != root or destination.parent.parent != root or destination.parent == logs or source.name.startswith('.'):
+                raise ValueError('Unsafe logged path')
+            if occupied(source):
+                raise ValueError('Original path already exists')
+            if is_link_or_reparse(destination.parent) or is_link_or_reparse(destination) or not destination.is_file():
+                raise ValueError('Unsafe destination')
+            if not e.get('fingerprint') or fingerprint(destination) != e['fingerprint']:
+                raise ValueError('File changed or has no verification fingerprint')
+            if apply:
+                with log_path.open('a', encoding='utf-8') as log:
+                    record(log, 'undo_planned', source, destination)
+                    os.link(destination, source)  # exact name, never overwrite
+                    try:
+                        destination.unlink()
+                    except OSError:
+                        source.unlink()
+                        raise
+                    record(log, 'undone', source, destination)
+            restored += 1
+            print(f'{destination.name} -> {source.name}' + ('' if apply else ' (preview)'))
+        except (OSError, ValueError) as exc:
+            skipped += 1
+            print(f'[SKIP] {destination.name}: {exc}')
+    print(f'{restored} {"restored" if apply else "eligible"}, {skipped} skipped.')
+    return int(bool(skipped))
 
 
 def main():
@@ -128,9 +182,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run', action='store_true', help='Preview only (default)')
     mode.add_argument('--apply', action='store_true', help='Move files')
+    parser.add_argument('--undo', type=Path, help='Session log to reverse')
     parser.add_argument('--rules', type=Path, help='Custom JSON rules')
     args = parser.parse_args()
     try:
+        if args.undo:
+            return undo_session(args.folder, args.undo, args.apply)
         rules = load_rules(args.rules) if args.rules else None
         plan = build_plan(args.folder, rules, {args.rules.resolve()} if args.rules else ())
         log_path, log = open_log(args.folder) if args.apply and plan else (None, None)
@@ -143,11 +200,12 @@ def main():
     for source, destination in plan:
         try:
             if args.apply:
-                record(log, "planned", source, destination)
+                identity = fingerprint(source)
+                record(log, "planned", source, destination, identity)
                 destination = move_file(source, destination)
                 moved += 1
                 try:
-                    record(log, "moved", source, destination)
+                    record(log, "moved", source, destination, identity)
                 except OSError as exc:
                     failed += 1
                     print(f"[ERROR] Move succeeded but logging failed: {exc}. Stopping.")

@@ -37,3 +37,14 @@ Apply runs with files to move create a JSON Lines journal in the target's
 `.fileflow-logs` directory. Planned and completed movements are recorded.
 Logs contain absolute paths; keep them private. Dry runs create no logs.
 Undo is not implemented yet. An interrupted move may lack a completion record.
+
+## Undo (v0.4)
+
+Select a session log created by v0.4 or later. Preview first:
+
+```powershell
+py fileflow.py test_files --undo test_files/.fileflow-logs/SESSION.jsonl
+py fileflow.py test_files --undo test_files/.fileflow-logs/SESSION.jsonl --apply
+```
+
+Undo skips occupied original paths, missing files, changed fingerprints and older logs without fingerprints. Empty category directories remain. Interrupted operations require manual inspection; do not run concurrent sessions or modify files during execution. SHA-256 verification reads the entire file. Requires Python 3.11+ and a hard-link-capable filesystem.

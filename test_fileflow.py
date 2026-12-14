@@ -95,5 +95,37 @@ class FileFlowTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())['event'], 'moved')
 
 
+class UndoTests(unittest.TestCase):
+    def test_undo_cases(self):
+        from fileflow import fingerprint, undo_session
+        for case in ('preview', 'restore', 'conflict', 'modified', 'missing', 'legacy'):
+            with self.subTest(case=case), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / 'photo.jpg'
+                source.write_text('original')
+                identity = fingerprint(source)
+                dest = move_file(*build_plan(root)[0])
+                path, log = open_log(root)
+                with log:
+                    record(log, 'moved', source, dest, None if case == 'legacy' else identity)
+                if case == 'conflict':
+                    source.write_text('new')
+                if case == 'modified':
+                    dest.write_text('changed')
+                if case == 'missing':
+                    dest.unlink()
+                result = undo_session(root, path, case != 'preview')
+                self.assertEqual(result, int(case not in ('preview', 'restore')))
+                if case == 'restore':
+                    self.assertEqual(source.read_text(), 'original')
+                    self.assertFalse(dest.exists())
+                    self.assertEqual(undo_session(root, path, True), 0)
+                elif case == 'conflict':
+                    self.assertEqual(source.read_text(), 'new')
+                    self.assertTrue(dest.exists())
+                else:
+                    self.assertFalse(source.exists())
+
+
 if __name__ == '__main__':
     unittest.main()
